@@ -18,7 +18,9 @@ def get_default_summarizer_model(provider_type: ProviderType) -> str | None:
     return summarizer_defaults.get(provider_type)
 
 
-def get_default_prompt_for_mode(mode: Literal["all", "sliding_window", "self_compact_all", "self_compact_sliding_window"]) -> str:
+def get_default_prompt_for_mode(
+    mode: Literal["all", "sliding_window", "self_compact_all", "self_compact_sliding_window", "double_buffer"],
+) -> str:
     """Get the default prompt for a given compaction mode.
     Also used in /summarize endpoint if mode is changed and prompt is not explicitly set."""
     if mode == "self_compact_sliding_window":
@@ -26,6 +28,11 @@ def get_default_prompt_for_mode(mode: Literal["all", "sliding_window", "self_com
     elif mode == "self_compact_all":
         return SELF_ALL_PROMPT
     elif mode == "sliding_window":
+        return SLIDING_PROMPT
+    elif mode == "double_buffer":
+        # Double-buffer uses the sliding-window prompt for its summarization
+        # phases since it summarizes chunks of evicted messages rather than the
+        # entire conversation.
         return SLIDING_PROMPT
     else:  # all
         return ALL_PROMPT
@@ -59,8 +66,27 @@ class CompactionSettings(BaseModel):
         default=50000, description="The maximum length of the summary in characters. If none, no clipping is performed."
     )
 
-    mode: Literal["all", "sliding_window", "self_compact_all", "self_compact_sliding_window"] = Field(
+    mode: Literal["all", "sliding_window", "self_compact_all", "self_compact_sliding_window", "double_buffer"] = Field(
         default="sliding_window", description="The type of summarization technique use."
+    )
+
+    # Double-buffer specific settings (only used when mode == "double_buffer")
+    # Reference: https://marklubin.me/posts/hopping-context-windows/
+    checkpoint_threshold: float = Field(
+        default=0.70,
+        description="Fraction of context window that triggers a checkpoint (back buffer seeding). Only used in double_buffer mode.",
+    )
+    swap_threshold: float = Field(
+        default=0.95,
+        description="Fraction of context window that triggers a swap to the back buffer. Only used in double_buffer mode.",
+    )
+    max_generations: int = Field(
+        default=5,
+        description="Number of swap generations before a renewal (meta-summary or clean restart). Only used in double_buffer mode.",
+    )
+    renewal_policy: Literal["recurse", "dump"] = Field(
+        default="recurse",
+        description="What to do when max_generations is reached: 'recurse' meta-summarizes, 'dump' does a clean restart. Only used in double_buffer mode.",
     )
     sliding_window_percentage: float = Field(
         default_factory=lambda: summarizer_settings.partial_evict_summarizer_percentage,
